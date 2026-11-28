@@ -156,12 +156,15 @@ app.post("/api/orders", async (c) => {
       phone: customerBody.phone ?? "",
       type: customerBody.type ?? "new",
       address: customerBody.address ?? "",
+      locationName: customerBody.locationName ?? "",
       location: customerBody.location ?? null,
       referredBy: typeof customerBody.referredBy === "string" ? customerBody.referredBy.trim() : "",
+      referredPhone: typeof customerBody.referredPhone === "string" ? customerBody.referredPhone.trim() : "",
     },
     serviceType: body.serviceType ?? "tenthouse",
     program: body.program ?? { type: "", name: "", imageUrl: "" },
     eventDate: body.eventDate ?? null,
+    eventTime: body.eventTime ?? null,
     orderCompletionStatus,
     paymentCompletionStatus,
     status: "pending",
@@ -531,6 +534,8 @@ app.put("/api/staff/:staffId/assignments/:orderId", async (c) => {
     customerName?: string;
     /** "paid" = fully settled, "due" = still owed (balance = amount - advances). */
     paymentStatus?: string;
+    settlementNumber?: number | string | null;
+    settledAt?: string;
   };
 
   const order = await db.getOrder(c.env.DB, orderId);
@@ -552,6 +557,24 @@ app.put("/api/staff/:staffId/assignments/:orderId", async (c) => {
   } else if (amountChanged) {
     // Amount edited without touching the status: if advances now cover it, it's settled.
     staffAssigned[idx] = settleIfCovered(staffAssigned[idx]);
+  }
+
+  // Support directly assigning or clearing settlementNumber (e.g. typing 3 in settlement place)
+  if (body.settlementNumber !== undefined) {
+    const sNum = Number(body.settlementNumber);
+    if (sNum > 0) {
+      staffAssigned[idx] = {
+        ...staffAssigned[idx],
+        settlementNumber: sNum,
+        settledAt: cleanDate(body.settledAt) || staffAssigned[idx].settledAt || new Date().toISOString().slice(0, 10),
+        paymentStatus: "paid",
+      };
+    } else {
+      const copy = { ...staffAssigned[idx] };
+      delete copy.settlementNumber;
+      delete copy.settledAt;
+      staffAssigned[idx] = copy;
+    }
   }
 
   const patch: Partial<Order> = { staffAssigned };
@@ -1122,6 +1145,7 @@ app.delete("/api/staff/:staffId/settlements/:settlementNumber", async (c) => {
       reason: (body.reason || "").toString().trim(),
       dieselId: (body.dieselId || "").toString().trim(),
       notes: (body.notes || "").toString().trim(),
+      rideCount: Number(body.rideCount) || 1,
       createdAt: new Date().toISOString(),
     };
 
@@ -1162,6 +1186,7 @@ app.delete("/api/staff/:staffId/settlements/:settlementNumber", async (c) => {
     if (typeof body.reason === "string") patch.reason = body.reason.trim();
     if (typeof body.dieselId === "string") patch.dieselId = body.dieselId.trim();
     if (typeof body.notes === "string") patch.notes = body.notes.trim();
+    if (body.rideCount !== undefined) patch.rideCount = Number(body.rideCount) || 1;
 
     const updated = await db.updateAutoRide(c.env.DB, id, patch);
     if (!updated) return c.json({ error: "Not found." }, 404);
@@ -1213,6 +1238,7 @@ app.delete("/api/staff/:staffId/settlements/:settlementNumber", async (c) => {
       reason: (body.reason || body.repairItem || "").toString().trim(),
       rideIds: Array.isArray(body.rideIds) ? body.rideIds : [],
       notes: (body.notes || "").toString().trim(),
+      rideCount: Number(body.rideCount) || 1,
       createdAt: new Date().toISOString(),
     };
 

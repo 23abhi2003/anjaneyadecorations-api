@@ -103,7 +103,7 @@ export async function insertCustomer(db: D1Database, customer: Customer): Promis
 export async function ensureCustomerFromOrder(
   db: D1Database,
   orderCustomer:
-    | { name?: string; phone?: string; type?: string; address?: string; location?: unknown; referredBy?: unknown }
+    | { name?: string; phone?: string; type?: string; address?: string; locationName?: string; location?: unknown; referredBy?: unknown; referredPhone?: unknown }
     | undefined
 ): Promise<void> {
   const name = (orderCustomer?.name || "").trim();
@@ -143,8 +143,10 @@ export async function ensureCustomerFromOrder(
     phone,
     type: (orderCustomer?.type as Customer["type"]) || "new",
     address: orderCustomer?.address as string | undefined,
+    locationName: orderCustomer?.locationName as string | undefined,
     location: (orderCustomer?.location ?? null) as Customer["location"],
     referredBy,
+    referredPhone: orderCustomer?.referredPhone as string | undefined,
   } as Customer;
   await insertCustomer(db, customer);
 }
