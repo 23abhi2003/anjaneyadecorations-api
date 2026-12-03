@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import type { Bindings, Customer, Investment, InvestmentCategory, Order, StaffMember, CompletionStatus, StaffPayment, StaffPaymentStatus, StaffBorrow, StaffBorrowStatus, AutoRide, AutoDieselEntry, AutoDriverPayout, AutoDriverBorrow, AutoDriver } from "./types";
+import type { Bindings, Customer, Investment, InvestmentCategory, BusinessBorrow, Order, StaffMember, CompletionStatus, StaffPayment, StaffPaymentStatus, StaffBorrow, StaffBorrowStatus, AutoRide, AutoDieselEntry, AutoDriverPayout, AutoDriverBorrow, AutoDriver } from "./types";
 import { nextOrderId, nextRideId, uniqueSlug } from "./ids";
 import {
   cleanDate,
@@ -409,6 +409,72 @@ app.delete("/api/investments/:id", async (c) => {
   if (auth.role !== "owner") return c.json({ error: "Only the owner can delete investments." }, 403);
 
   const ok = await db.deleteInvestment(c.env.DB, c.req.param("id"));
+  if (!ok) return c.json({ error: "Not found." }, 404);
+  return c.json({ success: true });
+});
+
+// ---------------- owner borrows ----------------
+
+app.get("/api/borrows", async (c) => {
+  const auth = c.get("auth");
+  if (auth.role !== "owner") return c.json({ error: "Only the owner can view borrows." }, 403);
+  const borrows = await db.listBorrows(c.env.DB);
+  return c.json(borrows);
+});
+
+app.post("/api/borrows", async (c) => {
+  const auth = c.get("auth");
+  if (auth.role !== "owner") return c.json({ error: "Only the owner can add borrows." }, 403);
+
+  const body = (await c.req.json().catch(() => ({}))) as Partial<BusinessBorrow>;
+  if (!body.itemName?.toString().trim()) {
+    return c.json({ error: "Borrow item name is required." }, 400);
+  }
+  if (!body.personName?.toString().trim()) {
+    return c.json({ error: "Person name is required." }, 400);
+  }
+  if (!body.amount?.toString().trim() || Number.isNaN(parseFloat(String(body.amount)))) {
+    return c.json({ error: "A valid amount is required." }, 400);
+  }
+
+  const borrow: BusinessBorrow = {
+    id: crypto.randomUUID(),
+    itemName: body.itemName.toString().trim(),
+    personName: body.personName.toString().trim(),
+    category: cleanInvestmentCategory(body.category),
+    amount: String(body.amount).trim(),
+    date: body.date?.toString().trim() || new Date().toISOString().slice(0, 10),
+    status: body.status === "paid" ? "paid" : "due",
+    createdAt: new Date().toISOString(),
+  };
+  await db.insertBorrow(c.env.DB, borrow);
+  return c.json(borrow, 201);
+});
+
+app.put("/api/borrows/:id", async (c) => {
+  const auth = c.get("auth");
+  if (auth.role !== "owner") return c.json({ error: "Only the owner can edit borrows." }, 403);
+
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as Partial<BusinessBorrow>;
+  const patch: Partial<BusinessBorrow> = {};
+  if (typeof body.itemName === "string") patch.itemName = body.itemName.trim();
+  if (typeof body.personName === "string") patch.personName = body.personName.trim();
+  if (body.category !== undefined) patch.category = cleanInvestmentCategory(body.category);
+  if (typeof body.amount === "string" || typeof body.amount === "number") patch.amount = String(body.amount).trim();
+  if (typeof body.date === "string") patch.date = body.date.trim();
+  if (body.status === "paid" || body.status === "due") patch.status = body.status;
+
+  const updated = await db.updateBorrow(c.env.DB, id, patch);
+  if (!updated) return c.json({ error: "Not found." }, 404);
+  return c.json(updated);
+});
+
+app.delete("/api/borrows/:id", async (c) => {
+  const auth = c.get("auth");
+  if (auth.role !== "owner") return c.json({ error: "Only the owner can delete borrows." }, 403);
+
+  const ok = await db.deleteBorrow(c.env.DB, c.req.param("id"));
   if (!ok) return c.json({ error: "Not found." }, 404);
   return c.json({ success: true });
 });

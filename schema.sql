@@ -52,6 +52,21 @@ CREATE TABLE IF NOT EXISTS investments (
 CREATE INDEX IF NOT EXISTS idx_investments_category ON investments(category);
 CREATE INDEX IF NOT EXISTS idx_investments_date ON investments(date);
 
+CREATE TABLE IF NOT EXISTS borrows (
+  id          TEXT PRIMARY KEY,
+  item_name   TEXT NOT NULL DEFAULT '',
+  person_name TEXT NOT NULL DEFAULT '',
+  category    TEXT NOT NULL DEFAULT 'others',
+  amount      TEXT NOT NULL DEFAULT '0',
+  date        TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL DEFAULT 'due',
+  data        TEXT NOT NULL,
+  inserted_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS idx_borrows_category ON borrows(category);
+CREATE INDEX IF NOT EXISTS idx_borrows_date ON borrows(date);
+CREATE INDEX IF NOT EXISTS idx_borrows_person ON borrows(person_name);
+
 CREATE TABLE IF NOT EXISTS auto_rides (
   id              TEXT PRIMARY KEY,
   customer_name   TEXT NOT NULL DEFAULT '',

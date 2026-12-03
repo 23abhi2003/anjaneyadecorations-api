@@ -120,6 +120,21 @@ export type Investment = HasId & {
   createdAt?: string;
 };
 
+export type BusinessBorrow = HasId & {
+  /** Borrow item name, e.g. "LED lights" or "Cash". */
+  itemName?: string;
+  /** Person name involved in the borrow. */
+  personName?: string;
+  category?: InvestmentCategory;
+  /** Rupees, as a string. */
+  amount?: string;
+  /** YYYY-MM-DD — the day of the borrow. */
+  date?: string;
+  /** Whether the borrow is due or paid/returned. */
+  status?: StaffPaymentStatus;
+  createdAt?: string;
+};
+
 export type Bindings = {
   DB: D1Database;
   ALLOWED_ORIGINS?: string;

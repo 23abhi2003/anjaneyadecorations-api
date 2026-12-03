@@ -1,4 +1,4 @@
-import type { Customer, Investment, Order, StaffBorrow, StaffMember, AutoRide, AutoDieselEntry, AutoDriverPayout, AutoDriverBorrow, AutoDriver } from "./types";
+import type { Customer, Investment, BusinessBorrow, Order, StaffBorrow, StaffMember, AutoRide, AutoDieselEntry, AutoDriverPayout, AutoDriverBorrow, AutoDriver } from "./types";
 import { uniqueSlug } from "./ids";
 
 // ---------- orders ----------
@@ -217,6 +217,95 @@ export async function updateInvestment(db: D1Database, id: string, patch: Partia
 
 export async function deleteInvestment(db: D1Database, id: string): Promise<boolean> {
   const res = await db.prepare("DELETE FROM investments WHERE id = ?").bind(id).run();
+  return (res.meta.changes ?? 0) > 0;
+}
+
+// ---------- owner borrows ----------
+
+let borrowsTableEnsured = false;
+
+async function ensureBorrowsTable(db: D1Database): Promise<void> {
+  if (borrowsTableEnsured) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS borrows (
+        id          TEXT PRIMARY KEY,
+        item_name   TEXT NOT NULL DEFAULT '',
+        person_name TEXT NOT NULL DEFAULT '',
+        category    TEXT NOT NULL DEFAULT 'others',
+        amount      TEXT NOT NULL DEFAULT '0',
+        date        TEXT NOT NULL DEFAULT '',
+        status      TEXT NOT NULL DEFAULT 'due',
+        data        TEXT NOT NULL,
+        inserted_at INTEGER NOT NULL DEFAULT (unixepoch())
+      )`
+    )
+    .run();
+  borrowsTableEnsured = true;
+}
+
+export async function listBorrows(db: D1Database): Promise<BusinessBorrow[]> {
+  await ensureBorrowsTable(db);
+  const { results } = await db
+    .prepare("SELECT data FROM borrows ORDER BY date DESC, inserted_at DESC, rowid DESC")
+    .all<{ data: string }>();
+  return results.map((r) => JSON.parse(r.data) as BusinessBorrow);
+}
+
+export async function getBorrow(db: D1Database, id: string): Promise<BusinessBorrow | null> {
+  await ensureBorrowsTable(db);
+  const row = await db.prepare("SELECT data FROM borrows WHERE id = ?").bind(id).first<{ data: string }>();
+  return row ? (JSON.parse(row.data) as BusinessBorrow) : null;
+}
+
+export async function insertBorrow(db: D1Database, borrow: BusinessBorrow): Promise<void> {
+  await ensureBorrowsTable(db);
+  await db
+    .prepare(
+      `INSERT INTO borrows (id, item_name, person_name, category, amount, date, status, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      borrow.id,
+      borrow.itemName ?? "",
+      borrow.personName ?? "",
+      borrow.category ?? "others",
+      borrow.amount ?? "0",
+      borrow.date ?? "",
+      borrow.status ?? "due",
+      JSON.stringify(borrow)
+    )
+    .run();
+}
+
+export async function updateBorrow(
+  db: D1Database,
+  id: string,
+  patch: Partial<BusinessBorrow>
+): Promise<BusinessBorrow | null> {
+  const existing = await getBorrow(db, id);
+  if (!existing) return null;
+  const merged: BusinessBorrow = { ...existing, ...patch, id: existing.id };
+  await db
+    .prepare(
+      `UPDATE borrows SET item_name = ?, person_name = ?, category = ?, amount = ?, date = ?, status = ?, data = ? WHERE id = ?`
+    )
+    .bind(
+      merged.itemName ?? "",
+      merged.personName ?? "",
+      merged.category ?? "others",
+      merged.amount ?? "0",
+      merged.date ?? "",
+      merged.status ?? "due",
+      JSON.stringify(merged),
+      id
+    )
+    .run();
+  return merged;
+}
+
+export async function deleteBorrow(db: D1Database, id: string): Promise<boolean> {
+  await ensureBorrowsTable(db);
+  const res = await db.prepare("DELETE FROM borrows WHERE id = ?").bind(id).run();
   return (res.meta.changes ?? 0) > 0;
 }
 
