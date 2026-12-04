@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import type { Bindings, Customer, Investment, InvestmentCategory, BusinessBorrow, Order, StaffMember, CompletionStatus, StaffPayment, StaffPaymentStatus, StaffBorrow, StaffBorrowStatus, AutoRide, AutoDieselEntry, AutoDriverPayout, AutoDriverBorrow, AutoDriver } from "./types";
+import type { Bindings, Customer, Investment, InvestmentCategory, BusinessBorrow, BusinessBorrowStatus, Order, StaffMember, CompletionStatus, StaffPayment, StaffPaymentStatus, StaffBorrow, StaffBorrowStatus, AutoRide, AutoDieselEntry, AutoDriverPayout, AutoDriverBorrow, AutoDriver } from "./types";
 import { nextOrderId, nextRideId, uniqueSlug } from "./ids";
 import {
   cleanDate,
@@ -422,6 +422,11 @@ app.get("/api/borrows", async (c) => {
   return c.json(borrows);
 });
 
+function cleanBusinessBorrowStatus(v: unknown): BusinessBorrowStatus {
+  if (v === "paid" || v === "completed" || v === "due") return v;
+  return "due";
+}
+
 app.post("/api/borrows", async (c) => {
   const auth = c.get("auth");
   if (auth.role !== "owner") return c.json({ error: "Only the owner can add borrows." }, 403);
@@ -433,18 +438,20 @@ app.post("/api/borrows", async (c) => {
   if (!body.personName?.toString().trim()) {
     return c.json({ error: "Person name is required." }, 400);
   }
-  if (!body.amount?.toString().trim() || Number.isNaN(parseFloat(String(body.amount)))) {
-    return c.json({ error: "A valid amount is required." }, 400);
+  const rawAmount = body.amount !== undefined && body.amount !== null ? String(body.amount).trim() : "";
+  if (rawAmount && Number.isNaN(parseFloat(rawAmount))) {
+    return c.json({ error: "Amount must be a valid number." }, 400);
   }
 
   const borrow: BusinessBorrow = {
     id: crypto.randomUUID(),
     itemName: body.itemName.toString().trim(),
     personName: body.personName.toString().trim(),
+    personPhone: (body.personPhone || "").toString().trim(),
     category: cleanInvestmentCategory(body.category),
-    amount: String(body.amount).trim(),
+    amount: rawAmount,
     date: body.date?.toString().trim() || new Date().toISOString().slice(0, 10),
-    status: body.status === "paid" ? "paid" : "due",
+    status: cleanBusinessBorrowStatus(body.status),
     createdAt: new Date().toISOString(),
   };
   await db.insertBorrow(c.env.DB, borrow);
@@ -460,10 +467,11 @@ app.put("/api/borrows/:id", async (c) => {
   const patch: Partial<BusinessBorrow> = {};
   if (typeof body.itemName === "string") patch.itemName = body.itemName.trim();
   if (typeof body.personName === "string") patch.personName = body.personName.trim();
+  if (typeof body.personPhone === "string") patch.personPhone = body.personPhone.trim();
   if (body.category !== undefined) patch.category = cleanInvestmentCategory(body.category);
   if (typeof body.amount === "string" || typeof body.amount === "number") patch.amount = String(body.amount).trim();
   if (typeof body.date === "string") patch.date = body.date.trim();
-  if (body.status === "paid" || body.status === "due") patch.status = body.status;
+  if (body.status === "paid" || body.status === "due" || body.status === "completed") patch.status = body.status;
 
   const updated = await db.updateBorrow(c.env.DB, id, patch);
   if (!updated) return c.json({ error: "Not found." }, 404);
@@ -495,7 +503,10 @@ function publicStaff(staff: StaffMember, auth: CallerInfo): Omit<StaffMember, "p
   return rest;
 }
 
-function reconcileStaffAssignmentsWithOrders(staffList: StaffMember[], orders: Order[]): StaffMember[] {
+function reconcileStaffAssignmentsWithOrders(
+  staffList: StaffMember[],
+  orders: db.OrderStaffSummary[]
+): StaffMember[] {
   const orderStaffMap = new Map<string, { settlementNumber?: number; settledAt?: string; paymentStatus?: StaffPaymentStatus }>();
   for (const o of orders) {
     for (const a of (o.staffAssigned || [])) {
@@ -510,6 +521,7 @@ function reconcileStaffAssignmentsWithOrders(staffList: StaffMember[], orders: O
   }
 
   return staffList.map((s) => {
+    const existingOrderIds = new Set((s.assignments || []).map((a) => a.orderId));
     const assignments = (s.assignments || []).map((a) => {
       const match = orderStaffMap.get(`${s.id}:${a.orderId}`);
       if (match) {
@@ -525,9 +537,29 @@ function reconcileStaffAssignmentsWithOrders(staffList: StaffMember[], orders: O
       return a;
     });
 
+    for (const o of orders) {
+      if (!existingOrderIds.has(o.id)) {
+        const assignedItem = (o.staffAssigned || []).find((x) => x.staffId === s.id);
+        if (assignedItem) {
+          assignments.push({
+            orderId: o.id,
+            program: o.program?.name || o.program?.type || o.serviceType || "Event",
+            customerName: o.customer?.name || "Customer",
+            amount: assignedItem.amount || "",
+            date: o.eventDate || o.createdAt?.slice(0, 10) || "",
+            paymentStatus: assignedItem.paymentStatus || "due",
+            payments: assignedItem.payments || [],
+            settlementNumber: assignedItem.settlementNumber,
+            settledAt: assignedItem.settledAt,
+          });
+        }
+      }
+    }
+
     const maxSettlement = Math.max(
       s.lastSettlement || 0,
-      ...assignments.map((a) => a.settlementNumber || 0)
+      ...assignments.map((a) => a.settlementNumber || 0),
+      ...(s.borrows || []).map((b) => b.settlementNumber || 0)
     );
 
     return {
@@ -540,17 +572,21 @@ function reconcileStaffAssignmentsWithOrders(staffList: StaffMember[], orders: O
 
 app.get("/api/staff", async (c) => {
   const auth = c.get("auth");
-  const staff = await db.listStaff(c.env.DB);
-  const orders = await db.listOrders(c.env.DB);
+  const [staff, orders] = await Promise.all([
+    db.listStaff(c.env.DB),
+    db.listOrderStaffSummaries(c.env.DB),
+  ]);
   const reconciled = reconcileStaffAssignmentsWithOrders(staff, orders);
   return c.json(reconciled.map((s) => publicStaff(s, auth)));
 });
 
 app.get("/api/staff/:id", async (c) => {
   const auth = c.get("auth");
-  const staff = await db.getStaff(c.env.DB, c.req.param("id"));
+  const [staff, orders] = await Promise.all([
+    db.getStaff(c.env.DB, c.req.param("id")),
+    db.listOrderStaffSummaries(c.env.DB),
+  ]);
   if (!staff) return c.json({ error: "Not found." }, 404);
-  const orders = await db.listOrders(c.env.DB);
   const [reconciled] = reconcileStaffAssignmentsWithOrders([staff], orders);
   return c.json(publicStaff(reconciled, auth));
 });
@@ -799,7 +835,7 @@ app.post("/api/staff/:staffId/settlements", async (c) => {
 
   const today = new Date().toISOString().slice(0, 10);
 
-  const orders = await db.listOrders(c.env.DB);
+  const orders = await db.listOrderStaffSummaries(c.env.DB);
   const settledOrderIds = new Set<string>();
 
   for (const o of orders) {
@@ -896,7 +932,7 @@ app.delete("/api/staff/:staffId/settlements/:settlementNumber", async (c) => {
   const staff = await db.getStaff(c.env.DB, staffId);
   if (!staff) return c.json({ error: "Staff not found." }, 404);
 
-  const orders = await db.listOrders(c.env.DB);
+  const orders = await db.listOrderStaffSummaries(c.env.DB);
   const revertedOrderIds = new Set<string>();
 
   for (const o of orders) {

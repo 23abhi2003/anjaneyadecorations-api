@@ -3,9 +3,68 @@ import { uniqueSlug } from "./ids";
 
 // ---------- orders ----------
 
+export interface OrderStaffSummary {
+  id: string;
+  program?: Order["program"];
+  serviceType?: string;
+  customer?: { name?: string };
+  eventDate?: string | null;
+  createdAt?: string;
+  staffAssigned?: Order["staffAssigned"];
+}
+
 export async function listOrders(db: D1Database): Promise<Order[]> {
-  const { results } = await db.prepare("SELECT data FROM orders ORDER BY inserted_at DESC, rowid DESC").all<{ data: string }>();
+  const { results } = await db
+    .prepare(
+      `SELECT CASE
+         WHEN json_type(data, '$.program.images') IS NOT NULL
+         THEN json_remove(json_set(data, '$.program.images', json('[]')), '$.decoration.flowerReceiptImage')
+         ELSE json_remove(data, '$.decoration.flowerReceiptImage')
+       END AS data
+       FROM orders
+       ORDER BY inserted_at DESC, rowid DESC`
+    )
+    .all<{ data: string }>();
   return results.map((r) => JSON.parse(r.data) as Order);
+}
+
+export async function listOrderStaffSummaries(db: D1Database): Promise<OrderStaffSummary[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id,
+              json_extract(data, '$.staffAssigned') AS staffAssignedJson,
+              json_extract(data, '$.program.type') AS programType,
+              json_extract(data, '$.program.name') AS programName,
+              json_extract(data, '$.serviceType') AS serviceType,
+              json_extract(data, '$.customer.name') AS customerName,
+              event_date AS eventDate,
+              created_at AS createdAt
+       FROM orders
+       ORDER BY inserted_at DESC, rowid DESC`
+    )
+    .all<{
+      id: string;
+      staffAssignedJson: string | null;
+      programType: string | null;
+      programName: string | null;
+      serviceType: string | null;
+      customerName: string | null;
+      eventDate: string | null;
+      createdAt: string | null;
+    }>();
+
+  return results.map((r) => ({
+    id: r.id,
+    staffAssigned: r.staffAssignedJson ? (JSON.parse(r.staffAssignedJson) as Order["staffAssigned"]) : undefined,
+    program:
+      r.programType || r.programName
+        ? { type: r.programType || undefined, name: r.programName || undefined }
+        : undefined,
+    serviceType: r.serviceType || undefined,
+    customer: r.customerName ? { name: r.customerName } : undefined,
+    eventDate: r.eventDate,
+    createdAt: r.createdAt || undefined,
+  }));
 }
 
 export async function getOrder(db: D1Database, id: string): Promise<Order | null> {

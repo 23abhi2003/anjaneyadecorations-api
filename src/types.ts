@@ -120,18 +120,22 @@ export type Investment = HasId & {
   createdAt?: string;
 };
 
+export type BusinessBorrowStatus = "due" | "paid" | "completed";
+
 export type BusinessBorrow = HasId & {
   /** Borrow item name, e.g. "LED lights" or "Cash". */
   itemName?: string;
   /** Person name involved in the borrow. */
   personName?: string;
+  /** Mobile number of the person involved. */
+  personPhone?: string;
   category?: InvestmentCategory;
-  /** Rupees, as a string. */
+  /** Rupees, as a string (optional). */
   amount?: string;
   /** YYYY-MM-DD — the day of the borrow. */
   date?: string;
-  /** Whether the borrow is due or paid/returned. */
-  status?: StaffPaymentStatus;
+  /** Whether the borrow is due, paid, or completed. */
+  status?: BusinessBorrowStatus;
   createdAt?: string;
 };
 
